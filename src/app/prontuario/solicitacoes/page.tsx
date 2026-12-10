@@ -7,6 +7,7 @@ import { IconeWhatsApp } from "@/components/site/IconeWhatsApp";
 import { exigirPapel, PAPEIS_EQUIPE } from "@/lib/auth";
 import { linkWhatsApp, unidades } from "@/lib/config";
 import { dataHoraBR, paraDatetimeLocal, PERIODOS, STATUS_SOLICITACAO } from "@/lib/formatos";
+import { obterAmbiente } from "@/lib/ambiente";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Solicitações de agendamento" };
@@ -18,16 +19,19 @@ export default async function Solicitacoes({ searchParams }: PageProps<"/prontua
   const { status: s, atualizada } = await searchParams;
   const status = FILTROS.includes(s as (typeof FILTROS)[number]) ? (s as string) : "pendente";
   const supabase = await createClient();
-  const { data } = await supabase
+  const ambiente = await obterAmbiente();
+  let consulta = supabase
     .from("solicitacoes_agendamento")
     .select("*, pacientes(id, nome, telefone)")
-    .eq("status", status)
+    .eq("status", status);
+  if (ambiente.slug) consulta = consulta.eq("unidade_slug", ambiente.slug);
+  const { data } = await consulta
     .order(status === "confirmada" ? "data_confirmada" : "criado_em", { ascending: status !== "realizada" && status !== "cancelada" })
     .limit(100);
 
   return (
     <>
-      <TituloArea titulo="Solicitações de agendamento" descricao="Pedidos feitos pela área do paciente. Confirme o horário com o paciente e registre aqui." />
+      <TituloArea titulo="Solicitações de agendamento" descricao={`Pedidos feitos pela área do paciente. Confirme o horário com o paciente e registre aqui. · ${ambiente.nome}`} />
       {typeof atualizada === "string" && STATUS_SOLICITACAO[atualizada] && (
         <p role="status" className="mb-4 rounded-xl bg-nevoa p-3 font-semibold text-verde">
           Solicitação atualizada para “{STATUS_SOLICITACAO[atualizada].rotulo}”.

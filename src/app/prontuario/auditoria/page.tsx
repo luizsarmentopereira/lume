@@ -11,6 +11,7 @@ const ACOES: Record<string, string> = {
   INSERT: "Criou",
   UPDATE: "Alterou",
   DELETE: "Excluiu",
+  EXPORTACAO: "Exportou dados anonimizados de",
   ACESSO: "Abriu a ficha",
   ASSINATURA: "Assinou",
 };

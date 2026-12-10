@@ -40,3 +40,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Dados de pacientes exportados e relatórios gerados (dados de saúde: nunca versionar)
+analise/dados/*
+!analise/dados/.gitkeep
+analise/saida/

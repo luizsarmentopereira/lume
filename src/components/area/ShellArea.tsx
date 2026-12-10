@@ -14,12 +14,15 @@ export function ShellArea({
   usuario,
   detalheUsuario,
   itens,
+  topoNav,
   children,
 }: {
   titulo: string;
   usuario: string;
   detalheUsuario?: string;
   itens: ItemNav[];
+  /** Conteúdo acima do menu (ex.: seletor de unidade do administrador). */
+  topoNav?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -36,6 +39,7 @@ export function ShellArea({
           </div>
         </div>
         <p className="sobretitulo hidden px-5 pb-2 lg:block">{titulo}</p>
+        {topoNav}
         <NavArea itens={itens} rotulo={titulo} />
         <div className="hidden px-4 pt-6 lg:absolute lg:inset-x-0 lg:bottom-0 lg:block lg:border-t lg:border-linha lg:pb-4">
           <p className="truncate font-semibold">{usuario}</p>

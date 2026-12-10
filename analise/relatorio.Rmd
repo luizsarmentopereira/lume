@@ -1,0 +1,237 @@
+---
+title: "Lume Cicatrização · Análise de resultados clínicos"
+subtitle: "`r params$subtitulo`"
+date: "`r format(Sys.Date(), '%d/%m/%Y')`"
+output:
+  html_document:
+    self_contained: true
+    toc: true
+    toc_float: false
+    theme: null
+    highlight: null
+    mathjax: null
+    css: estilo.css
+params:
+  arquivo: "dados/lume-dados-analise.csv"
+  unidade: "todas"
+  subtitulo: "Relatório gerado a partir dos dados exportados do prontuário"
+  ficticio: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, fig.width = 8, fig.height = 4.2, dpi = 144)
+suppressPackageStartupMessages({ library(survival); library(ggplot2) })
+
+# Paleta: série única na cor da marca; várias séries em ordem fixa (validada para daltonismo)
+COR <- "#17605A"
+SERIES <- c("#257de0", "#f47230", "#00b894", "#f2a600")
+tema <- theme_minimal(base_size = 12, base_family = "sans") +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        panel.grid.major.y = element_line(colour = "#E3EAE8", linewidth = 0.4),
+        axis.title = element_text(colour = "#4D5C5A", size = 10), axis.text = element_text(colour = "#4D5C5A"),
+        plot.title = element_text(colour = "#17605A", face = "bold"), legend.position = "top", legend.title = element_blank())
+theme_set(tema)
+pct <- function(x, d = 0) paste0(formatC(100 * x, format = "f", digits = d, decimal.mark = ","), "%")
+num <- function(x, d = 1) formatC(x, format = "f", digits = d, decimal.mark = ",")
+tabela <- function(df, ...) knitr::kable(df, format = "html", table.attr = 'class="tabela"', ...)
+
+# ---------------------------------------------------------------- dados
+d <- read.csv(params$arquivo, fileEncoding = "UTF-8-BOM", stringsAsFactors = FALSE)
+d$ultimo <- d$ultimo %in% c("true", "t", "TRUE", TRUE)
+d$infeccao <- d$infeccao %in% c("true", "t", "TRUE", TRUE)
+if (params$unidade != "todas") d <- d[d$unidade == params$unidade, ]
+d$data_inicio <- as.Date(d$data_inicio); d$data_atendimento <- as.Date(d$data_atendimento)
+
+nome_unidade <- c("unidade-1" = "Unidade 1", "unidade-2" = "Unidade 2")
+grupo <- function(e) ifelse(grepl("^Pé diabético", e), "Pé diabético",
+                     ifelse(e == "Úlcera venosa", "Úlcera venosa",
+                     ifelse(e == "Lesão por pressão", "Lesão por pressão", "Outras feridas")))
+
+# Um episódio por paciente: tempo até cicatrizar (evento) ou até o último atendimento (censura)
+ult <- d[d$ultimo, ]
+ep <- data.frame(
+  paciente = ult$paciente_cod, unidade = nome_unidade[ult$unidade], sexo = ult$sexo, idade = ult$idade,
+  diabetes = ult$diabetes != "nao", tabagismo = ult$tabagismo == "sim", hba1c = ult$hba1c_inicial,
+  etiologia = ult$etiologia, grupo = grupo(ult$etiologia), area0 = ult$area_inicial,
+  tempo = pmax(ult$semana, 0.5), cicatrizou = ult$area_cm2 == 0, stringsAsFactors = FALSE)
+ep$grupo <- factor(ep$grupo, levels = c("Pé diabético", "Úlcera venosa", "Lesão por pressão", "Outras feridas"))
+ep$hba1c_alta <- !is.na(ep$hba1c) & ep$hba1c > 9
+
+# Redução da área perto da 4ª semana
+s4 <- d[d$semana >= 3.5 & d$semana <= 5 & d$area_inicial > 0, ]
+s4 <- s4[order(s4$paciente_cod, abs(s4$semana - 4)), ]
+s4 <- s4[!duplicated(s4$paciente_cod), c("paciente_cod", "area_cm2", "area_inicial")]
+s4$reducao4 <- 1 - s4$area_cm2 / s4$area_inicial
+ep <- merge(ep, s4[, c("paciente_cod", "reducao4")], by.x = "paciente", by.y = "paciente_cod", all.x = TRUE)
+
+# Curvas de Kaplan-Meier em formato de dados (proporção acumulada de feridas cicatrizadas)
+km_df <- function(fit) {
+  s <- summary(fit, censored = FALSE)
+  estratos <- if (is.null(s$strata)) rep("Todos", length(s$time)) else sub("^[^=]*=", "", as.character(s$strata))
+  inicio <- unique(estratos)
+  # Corta a curva quando restam menos de 5 pacientes em risco (a cauda fica instável)
+  ok <- s$n.risk >= 5
+  rbind(data.frame(tempo = 0, cicatrizadas = 0, grupo = inicio),
+        data.frame(tempo = s$time[ok], cicatrizadas = 1 - s$surv[ok], grupo = estratos[ok]))
+}
+# Rótulos no fim de cada curva, afastados verticalmente para não se sobreporem
+rotulos_fim <- function(k, dist = 0.06) {
+  f <- do.call(rbind, lapply(split(k, k$grupo), function(x) x[which.max(x$tempo), ]))
+  f <- f[order(f$cicatrizadas), ]; f$y <- f$cicatrizadas
+  for (i in seq_len(nrow(f))[-1]) f$y[i] <- max(f$y[i], f$y[i - 1] + dist)
+  f$x <- max(k$tempo); f
+}
+```
+
+```{r aviso, results="asis"}
+if (isTRUE(params$ficticio)) cat('<p class="aviso"><strong>Dados fictícios de demonstração.</strong> Os números abaixo mostram o que o sistema é capaz de analisar; não descrevem pacientes reais.</p>')
+```
+
+## Resumo
+
+```{r resumo}
+km_geral <- survfit(Surv(tempo, cicatrizou) ~ 1, data = ep)
+mediana <- unname(summary(km_geral)$table["median"])
+em12 <- 1 - summary(km_geral, times = 12, extend = TRUE)$surv
+em24 <- 1 - summary(km_geral, times = 24, extend = TRUE)$surv
+```
+
+- **`r nrow(ep)` pacientes** e **`r formatC(nrow(d), big.mark = ".", format = "d")` atendimentos** entre `r format(min(d$data_inicio), "%m/%Y")` e `r format(max(d$data_atendimento), "%m/%Y")` (`r if (params$unidade == "todas") "todas as unidades" else nome_unidade[params$unidade]`).
+- **Tempo mediano até cicatrizar: `r num(mediana, 0)` semanas** (Kaplan-Meier, que considera também quem ainda está em tratamento).
+- **`r pct(em12)` das feridas cicatrizam em 12 semanas** e **`r pct(em24)` em 24 semanas**.
+- `r sum(ep$cicatrizou)` feridas cicatrizadas; `r sum(!ep$cicatrizou)` em acompanhamento ou que saíram do seguimento.
+
+## Perfil dos pacientes
+
+```{r perfil}
+perfil <- data.frame(
+  Indicador = c("Idade (mediana, anos)", "Sexo masculino", "Com diabetes", "HbA1c > 9% (entre diabéticos)", "Tabagistas", "Área inicial (mediana, cm²)"),
+  Valor = c(num(median(ep$idade), 0), pct(mean(ep$sexo == "masculino")), pct(mean(ep$diabetes)),
+            pct(mean(ep$hba1c[ep$diabetes] > 9, na.rm = TRUE)), pct(mean(ep$tabagismo)), num(median(ep$area0))))
+tabela(perfil, align = c("l", "r"))
+```
+
+```{r tipos, fig.height=3.2}
+tipos <- as.data.frame(table(ep$etiologia)); names(tipos) <- c("Tipo", "Pacientes")
+tipos <- tipos[order(tipos$Pacientes), ]; tipos$Tipo <- factor(tipos$Tipo, levels = tipos$Tipo)
+ggplot(tipos, aes(Pacientes, Tipo)) + geom_col(fill = COR, width = 0.6) +
+  geom_text(aes(label = Pacientes), hjust = -0.3, size = 3.4, colour = "#263331") +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.12))) + labs(title = "Pacientes por tipo de ferida", x = NULL, y = NULL) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(colour = "#E3EAE8", linewidth = 0.4))
+```
+
+## Tempo até cicatrizar, por tipo de ferida
+
+A curva mostra a proporção acumulada de feridas cicatrizadas ao longo das semanas (Kaplan-Meier). Quem ainda está em tratamento conta até o último atendimento, sem distorcer o resultado. Cada curva termina quando restam menos de 5 pacientes acompanhados.
+
+```{r km-grupo, fig.height=4.6}
+fit_g <- survfit(Surv(tempo, cicatrizou) ~ grupo, data = ep)
+kg <- km_df(fit_g); kg$grupo <- factor(kg$grupo, levels = levels(ep$grupo))
+fins <- rotulos_fim(kg)
+ggplot(kg, aes(tempo, cicatrizadas, colour = grupo)) + geom_step(linewidth = 0.9) +
+  geom_segment(data = fins, aes(x = tempo, xend = x + 0.6, y = cicatrizadas, yend = y), linewidth = 0.3, linetype = "dotted", show.legend = FALSE) +
+  geom_text(data = fins, aes(x = x + 0.8, y = y, label = grupo), hjust = 0, size = 3.3, colour = "#263331", show.legend = FALSE) +
+  scale_colour_manual(values = SERIES) + scale_y_continuous(labels = function(x) pct(x), limits = c(0, 1.05), breaks = seq(0, 1, 0.25)) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.28))) +
+  labs(title = "Feridas cicatrizadas ao longo do tempo", x = "Semanas de tratamento", y = "Cicatrizadas (acumulado)")
+lr <- survdiff(Surv(tempo, cicatrizou) ~ grupo, data = ep)
+p_lr <- 1 - pchisq(lr$chisq, length(lr$n) - 1)
+tg <- summary(fit_g)$table
+tabela(data.frame(`Tipo de ferida` = sub("^grupo=", "", rownames(tg)), Pacientes = tg[, "records"],
+                  Cicatrizadas = tg[, "events"], `Mediana (semanas)` = num(tg[, "median"], 0), check.names = FALSE),
+       row.names = FALSE, align = c("l", "r", "r", "r"))
+```
+
+Teste log-rank para diferença entre os tipos: p `r if (p_lr < 0.001) "< 0,001" else paste("=", num(p_lr, 3))`.
+
+`r if (params$unidade == "todas") "## Comparação entre unidades" else ""`
+
+```{r km-unidade, fig.height=4.2, eval = params$unidade == "todas" && length(unique(ep$unidade)) > 1}
+fit_u <- survfit(Surv(tempo, cicatrizou) ~ unidade, data = ep)
+ku <- km_df(fit_u)
+fins_u <- rotulos_fim(ku)
+ggplot(ku, aes(tempo, cicatrizadas, colour = grupo)) + geom_step(linewidth = 0.9) +
+  geom_segment(data = fins_u, aes(x = tempo, xend = x + 0.6, y = cicatrizadas, yend = y), linewidth = 0.3, linetype = "dotted", show.legend = FALSE) +
+  geom_text(data = fins_u, aes(x = x + 0.8, y = y, label = grupo), hjust = 0, size = 3.3, colour = "#263331", show.legend = FALSE) +
+  scale_colour_manual(values = SERIES[1:2]) + scale_y_continuous(labels = function(x) pct(x), limits = c(0, 1.05), breaks = seq(0, 1, 0.25)) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.2))) +
+  labs(title = "Feridas cicatrizadas por unidade", x = "Semanas de tratamento", y = "Cicatrizadas (acumulado)")
+lr_u <- survdiff(Surv(tempo, cicatrizou) ~ unidade, data = ep)
+p_u <- 1 - pchisq(lr_u$chisq, 1)
+```
+
+```{r km-unidade-texto, results="asis", eval = params$unidade == "todas" && length(unique(ep$unidade)) > 1}
+cat(sprintf("Teste log-rank entre as unidades: p %s. A comparação crua pode refletir pacientes diferentes em cada unidade; o modelo abaixo ajusta por idade, tipo de ferida, tamanho inicial, HbA1c e tabagismo.\n",
+            if (p_u < 0.001) "< 0,001" else paste("=", num(p_u, 3))))
+```
+
+## O que atrasa a cicatrização (modelo de Cox)
+
+O modelo de riscos proporcionais de Cox estima o efeito de cada fator ao mesmo tempo. **Razão de cicatrização (HR) abaixo de 1** significa que o fator torna a cicatrização mais lenta; acima de 1, mais rápida.
+
+```{r cox, fig.height=4.2}
+ep$log_area <- log(ep$area0)
+ep$idade10 <- ep$idade / 10
+vars <- "grupo + idade10 + log_area + hba1c_alta + tabagismo"
+if (params$unidade == "todas" && length(unique(ep$unidade)) > 1) vars <- paste(vars, "+ unidade")
+cox <- coxph(as.formula(paste("Surv(tempo, cicatrizou) ~", vars)), data = ep)
+sc <- summary(cox)
+rotulos <- c("grupoÚlcera venosa" = "Úlcera venosa (vs. pé diabético)", "grupoLesão por pressão" = "Lesão por pressão (vs. pé diabético)",
+             "grupoOutras feridas" = "Outras feridas (vs. pé diabético)", "idade10" = "Idade (a cada 10 anos)",
+             "log_area" = "Área inicial (dobro da área)", "hba1c_altaTRUE" = "HbA1c acima de 9%", "tabagismoTRUE" = "Tabagismo",
+             "unidadeUnidade 2" = "Unidade 2 (vs. Unidade 1)")
+co <- data.frame(termo = rownames(sc$conf.int), hr = sc$conf.int[, 1], li = sc$conf.int[, 3], ls = sc$conf.int[, 4], p = sc$coefficients[, 5])
+# área: converte o efeito por unidade de log para "dobro da área"
+i <- co$termo == "log_area"; co[i, c("hr", "li", "ls")] <- co[i, c("hr", "li", "ls")]^log(2)
+co$rotulo <- ifelse(co$termo %in% names(rotulos), rotulos[co$termo], co$termo)
+co$rotulo <- factor(co$rotulo, levels = rev(co$rotulo))
+ggplot(co, aes(hr, rotulo)) + geom_vline(xintercept = 1, colour = "#9AA9A6") +
+  geom_errorbarh(aes(xmin = li, xmax = ls), height = 0.2, colour = COR, linewidth = 0.7) + geom_point(size = 3, colour = COR) +
+  scale_x_log10() + labs(title = "Fatores e velocidade de cicatrização", x = "Razão de cicatrização (HR, escala log, IC 95%)", y = NULL) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.major.x = element_line(colour = "#E3EAE8", linewidth = 0.4))
+tabela(data.frame(Fator = as.character(co$rotulo), HR = num(co$hr, 2), `IC 95%` = paste0(num(co$li, 2), " a ", num(co$ls, 2)),
+                  p = ifelse(co$p < 0.001, "< 0,001", num(co$p, 3)), check.names = FALSE), row.names = FALSE, align = c("l", "r", "r", "r"))
+```
+
+Concordância do modelo (índice C): `r num(sc$concordance[1], 2)`. Valores acima de 0,7 indicam boa capacidade de ordenar quem cicatriza antes.
+
+## A regra das 4 semanas
+
+A literatura de feridas crônicas usa a redução da área em 4 semanas como sinal precoce: feridas que reduzem **40% ou mais** em 4 semanas tendem a cicatrizar em 12 semanas. Aqui testamos a regra nos dados da clínica.
+
+```{r regra4}
+r4 <- ep[!is.na(ep$reducao4) & (ep$cicatrizou | ep$tempo >= 12), ]
+r4$cicatrizou12 <- r4$cicatrizou & r4$tempo <= 12
+r4$reduziu40 <- r4$reducao4 >= 0.4
+tab <- table(factor(r4$reduziu40, c(TRUE, FALSE)), factor(r4$cicatrizou12, c(TRUE, FALSE)))
+sens <- tab[1, 1] / sum(tab[, 1]); espec <- tab[2, 2] / sum(tab[, 2]); vpp <- tab[1, 1] / sum(tab[1, ])
+mod4 <- glm(cicatrizou12 ~ reducao4, data = r4, family = binomial)
+or10 <- exp(coef(mod4)[2] * 0.1)
+tabela(data.frame(` ` = c("Reduziu 40% ou mais", "Reduziu menos de 40%"),
+                  `Cicatrizou em 12 semanas` = c(tab[1, 1], tab[2, 1]), `Não cicatrizou em 12 semanas` = c(tab[1, 2], tab[2, 2]), check.names = FALSE),
+       row.names = FALSE, align = c("l", "r", "r"))
+```
+
+- Entre as feridas que cicatrizaram em 12 semanas, **`r pct(sens)`** já tinham reduzido 40% na 4ª semana (sensibilidade); entre as que não cicatrizaram, **`r pct(espec)`** não tinham reduzido (especificidade).
+- Quem reduziu 40% cicatrizou em 12 semanas em **`r pct(vpp)`** dos casos.
+- Cada 10 pontos percentuais a mais de redução na 4ª semana multiplicam por **`r num(or10, 2)`** a chance de cicatrizar em 12 semanas (regressão logística).
+
+**Uso prático:** na consulta da 4ª semana, feridas com redução abaixo de 40% devem ter o plano revisto (perfusão, infecção, descarga de peso, controle glicêmico).
+
+## Evolução do PUSH
+
+```{r push, fig.height=4.4}
+pp <- d[d$semana <= 16, ]
+pp$grupo <- grupo(pp$etiologia); pp$sem <- round(pp$semana)
+mp <- aggregate(push ~ grupo + sem, data = pp, FUN = mean)
+mp$grupo <- factor(mp$grupo, levels = levels(ep$grupo))
+ggplot(mp, aes(sem, push)) + geom_line(colour = COR, linewidth = 0.8) + facet_wrap(~grupo, nrow = 1) +
+  scale_y_continuous(limits = c(0, 17)) + labs(title = "PUSH médio por semana (0 = cicatrizada, 17 = pior)", x = "Semana", y = "PUSH médio")
+```
+
+## Método
+
+- Fonte: exportação anonimizada do prontuário (pacientes identificados por código, sem nome, CPF ou contato).
+- Episódio: do primeiro atendimento ao último registrado; cicatrização = área zero no último atendimento.
+- Kaplan-Meier e teste log-rank (pacote `survival`); modelo de Cox com tipo de ferida, idade, área inicial (log), HbA1c > 9% e tabagismo`r if (params$unidade == "todas") ", além da unidade" else ""`; regressão logística para a regra das 4 semanas.
+- Gerado em R `r paste(R.version$major, R.version$minor, sep = ".")` com `survival` `r packageVersion("survival")` e `ggplot2` `r packageVersion("ggplot2")`.

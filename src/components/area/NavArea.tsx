@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ChartColumn,
   CalendarClock,
   ClipboardList,
   FileText,
@@ -24,6 +25,7 @@ const ICONES = {
   solicitacoes: ListChecks,
   equipe: ShieldCheck,
   auditoria: History,
+  indicadores: ChartColumn,
 };
 
 export type ItemNav = { href: string; rotulo: string; icone: keyof typeof ICONES; exato?: boolean; contador?: number };

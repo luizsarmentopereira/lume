@@ -4,6 +4,7 @@ import Link from "next/link";
 import { TituloArea } from "@/components/area/TituloArea";
 import { exigirPapel, PAPEIS_EQUIPE } from "@/lib/auth";
 import { dataBR, idade } from "@/lib/formatos";
+import { obterAmbiente } from "@/lib/ambiente";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Pacientes" };
@@ -20,6 +21,8 @@ export default async function ListaPacientes({ searchParams }: PageProps<"/pront
     .select("id, nome, nome_social, data_nascimento, cpf, telefone, diabetes, user_id, criado_em")
     .order("nome")
     .limit(100);
+  const ambiente = await obterAmbiente();
+  if (ambiente.slug) consulta = consulta.eq("unidade_preferida", ambiente.slug);
   if (busca) {
     const digitos = busca.replace(/\D/g, "");
     // Remove caracteres que têm significado no filtro do PostgREST
@@ -32,7 +35,7 @@ export default async function ListaPacientes({ searchParams }: PageProps<"/pront
     <>
       <TituloArea
         titulo="Pacientes"
-        descricao={busca ? `Resultado para “${busca}”` : "Busque por nome ou CPF."}
+        descricao={`${busca ? `Resultado para “${busca}”` : "Busque por nome ou CPF."} · ${ambiente.nome}`}
         acoes={
           <Link href="/prontuario/pacientes/novo" className="btn-primario">
             Novo paciente

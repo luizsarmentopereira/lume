@@ -25,8 +25,10 @@ export async function entrar(_: EstadoForm, form: FormData): Promise<EstadoForm>
   if (!supabaseConfigurado) return SEM_BANCO;
   const email = String(form.get("email") ?? "").trim();
   const senha = String(form.get("senha") ?? "");
+  // Contas internas podem entrar só com o nome de usuário (ex.: luiz.pereira)
+  const login = email.includes("@") ? email : `${email.toLowerCase()}@usuarios.lume`;
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password: senha });
+  const { data, error } = await supabase.auth.signInWithPassword({ email: login, password: senha });
   if (error || !data.user) {
     if (error?.code === "email_not_confirmed") {
       return { erro: "Confirme seu e-mail antes de entrar. Procure a mensagem na sua caixa de entrada.", campos: { email } };

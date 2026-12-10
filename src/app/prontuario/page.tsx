@@ -4,6 +4,7 @@ import { TituloArea } from "@/components/area/TituloArea";
 import { exigirPapel, PAPEIS_CLINICOS, PAPEIS_EQUIPE } from "@/lib/auth";
 import { unidades } from "@/lib/config";
 import { dataBR, dataHoraBR, diaMais } from "@/lib/formatos";
+import { obterAmbiente } from "@/lib/ambiente";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function Painel() {
@@ -13,17 +14,34 @@ export default async function Painel() {
   const hoje = diaMais(0);
   const em7dias = diaMais(7);
 
+  const ambiente = await obterAmbiente();
+  const u = ambiente.slug; // unidade escolhida pelo administrador (null = todas)
+
+  let qPendentes = supabase.from("solicitacoes_agendamento").select("id", { count: "exact", head: true }).eq("status", "pendente");
+  let qConfirmadas = supabase
+    .from("solicitacoes_agendamento")
+    .select("id, data_confirmada, unidade_slug, pacientes(id, nome)")
+    .eq("status", "confirmada")
+    .gte("data_confirmada", `${hoje}T00:00:00-03:00`)
+    .lte("data_confirmada", `${em7dias}T23:59:59-03:00`);
+  let qPacientes = supabase.from("pacientes").select("id", { count: "exact", head: true });
+  let qRetornos = supabase
+    .from("atendimentos")
+    .select("id, retorno_em, pacientes(id, nome)")
+    .eq("status", "assinado")
+    .gte("retorno_em", hoje)
+    .lte("retorno_em", em7dias);
+  if (u) {
+    qPendentes = qPendentes.eq("unidade_slug", u);
+    qConfirmadas = qConfirmadas.eq("unidade_slug", u);
+    qPacientes = qPacientes.eq("unidade_preferida", u);
+    qRetornos = qRetornos.eq("unidade_slug", u);
+  }
+
   const [pendentes, confirmadas, totalPacientes, rascunhos, retornos] = await Promise.all([
-    supabase.from("solicitacoes_agendamento").select("id", { count: "exact", head: true }).eq("status", "pendente"),
-    supabase
-      .from("solicitacoes_agendamento")
-      .select("id, data_confirmada, unidade_slug, pacientes(id, nome)")
-      .eq("status", "confirmada")
-      .gte("data_confirmada", `${hoje}T00:00:00-03:00`)
-      .lte("data_confirmada", `${em7dias}T23:59:59-03:00`)
-      .order("data_confirmada")
-      .limit(20),
-    supabase.from("pacientes").select("id", { count: "exact", head: true }),
+    qPendentes,
+    qConfirmadas.order("data_confirmada").limit(20),
+    qPacientes,
     clinico
       ? supabase
           .from("atendimentos")
@@ -32,16 +50,7 @@ export default async function Painel() {
           .eq("profissional_id", perfil.id)
           .order("criado_em", { ascending: false })
       : Promise.resolve({ data: [] as never[] }),
-    clinico
-      ? supabase
-          .from("atendimentos")
-          .select("id, retorno_em, pacientes(id, nome)")
-          .eq("status", "assinado")
-          .gte("retorno_em", hoje)
-          .lte("retorno_em", em7dias)
-          .order("retorno_em")
-          .limit(20)
-      : Promise.resolve({ data: [] as never[] }),
+    clinico ? qRetornos.order("retorno_em").limit(20) : Promise.resolve({ data: [] as never[] }),
   ]);
 
   const nomeUnidade = (s: string) => unidades.find((u) => u.slug === s)?.nome ?? s;
@@ -50,7 +59,7 @@ export default async function Painel() {
     <>
       <TituloArea
         titulo={`Bom trabalho, ${perfil.nome.split(" ")[0] || "equipe"}`}
-        descricao="Resumo dos próximos dias."
+        descricao={`Resumo dos próximos dias · ${ambiente.nome}`}
         acoes={
           <Link href="/prontuario/pacientes/novo" className="btn-primario">
             Novo paciente

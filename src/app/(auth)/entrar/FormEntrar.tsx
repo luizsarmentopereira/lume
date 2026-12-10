@@ -10,7 +10,7 @@ export function FormEntrar({ proximo }: { proximo?: string }) {
   return (
     <form action={acao} className="grid gap-4" noValidate={false}>
       <input type="hidden" name="proximo" value={proximo ?? ""} />
-      <Campo rotulo="E-mail" name="email" type="email" autoComplete="email" required defaultValue={estado?.campos?.email} />
+      <Campo rotulo="E-mail ou usuário" name="email" type="text" autoComplete="username" autoCapitalize="none" required defaultValue={estado?.campos?.email} />
       <Campo rotulo="Senha" name="senha" type="password" autoComplete="current-password" required />
       <Mensagem estado={estado} />
       <BotaoEnviar textoEnviando="Entrando…">Entrar</BotaoEnviar>
